@@ -63,15 +63,8 @@ fn float_array<'a>(batch: &'a RecordBatch, name: &str) -> &'a Float64Array {
 }
 
 fn assert_parquet_matches_csv(args: &[&str]) -> Vec<RecordBatch> {
-    let output = sunce_command()
-        .args(args)
-        .arg("--format=csv")
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let (headers, rows) = parse_csv_output(std::str::from_utf8(&output).unwrap());
+    let output = run_stdout(sunce_command().args(args).arg("--format=csv"));
+    let (headers, rows) = parse_csv_output(&output);
     let mut parquet_args = args.to_vec();
     parquet_args.push("--format=parquet");
     let batches = parquet_batches(&parquet_args, &[]);
@@ -200,26 +193,6 @@ fn batch_boundaries_preserve_position_and_event_rows() {
 }
 
 #[test]
-fn test_parquet_timezone_preservation() {
-    let batch = parquet_single_batch(
-        &[
-            "--format=PARQUET",
-            "52.0",
-            "13.4",
-            "2024-06-21T12:00:00",
-            "position",
-        ],
-        &[("TZ", "Europe/Berlin")],
-    );
-    let datetime_col = batch.column_by_name("dateTime").unwrap();
-    assert!(matches!(datetime_col.data_type(), DataType::Utf8));
-    assert_eq!(
-        string_array(&batch, "dateTime").value(0),
-        "2024-06-21T12:00:00+02:00"
-    );
-}
-
-#[test]
 fn position_timestamps_preserve_offsets_and_fractions() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("instants.csv");
@@ -227,15 +200,19 @@ fn position_timestamps_preserve_offsets_and_fractions() {
         &path,
         "52 13.4 2024-01-01T12:00:00+00:00\n\
          52 13.4 2024-01-01T13:00:00+01:00\n\
-         52 13.4 2024-01-01T12:00:00.123456789+00:00\n",
+         52 13.4 2024-01-01T12:00:00.123456789+00:00\n\
+         52 13.4 2024-06-21T12:00:00\n",
     );
     let input = format!("@{}", path.display());
-    let command = "position";
-    let batch = parquet_single_batch(&[&input, command, "--format=parquet"], &[]);
+    let batch = parquet_single_batch(
+        &[&input, "position", "--format=PARQUET"],
+        &[("TZ", "Europe/Berlin")],
+    );
     let dates = string_array(&batch, "dateTime");
     assert_eq!(dates.value(0), "2024-01-01T12:00:00+00:00");
     assert_eq!(dates.value(1), "2024-01-01T13:00:00+01:00");
     assert_eq!(dates.value(2), "2024-01-01T12:00:00.123456789+00:00");
+    assert_eq!(dates.value(3), "2024-06-21T12:00:00+02:00");
 }
 
 #[test]

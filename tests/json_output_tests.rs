@@ -1,16 +1,10 @@
 #![cfg(feature = "cli")]
 
 mod common;
-use common::{parse_csv_output, parse_json_lines, parse_json_output, sunce_command};
-
-fn output_text(args: &[&str]) -> String {
-    let output = sunce_command().args(args).output().unwrap();
-    assert!(output.status.success());
-    String::from_utf8(output.stdout).unwrap()
-}
+use common::{csv_headers, parse_json_lines, parse_json_output, run_stdout, sunce_command};
 
 fn json_keys(args: &[&str]) -> Vec<String> {
-    let mut keys = parse_json_lines(&output_text(args))[0]
+    let mut keys = parse_json_lines(&run_stdout(sunce_command().args(args)))[0]
         .as_object()
         .unwrap()
         .keys()
@@ -20,15 +14,9 @@ fn json_keys(args: &[&str]) -> Vec<String> {
     keys
 }
 
-fn csv_headers(args: &[&str]) -> Vec<String> {
-    let (headers, _) = parse_csv_output(&output_text(args));
-    headers
-}
-
 #[test]
 fn json_position_show_inputs_includes_site_elevation_and_angle() {
-    let mut cmd = sunce_command();
-    cmd.args([
+    let stdout = run_stdout(sunce_command().args([
         "--format=json",
         "--show-inputs",
         "--elevation-angle",
@@ -37,11 +25,7 @@ fn json_position_show_inputs_includes_site_elevation_and_angle() {
         "13.4",
         "2024-06-21T12:00:00",
         "position",
-    ]);
-
-    let output = cmd.output().unwrap();
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).unwrap();
+    ]));
     let json = parse_json_output(&stdout);
     assert!(json.get("elevation").is_some());
     assert!(json.get("elevation-angle").is_some());
@@ -51,14 +35,14 @@ fn json_position_show_inputs_includes_site_elevation_and_angle() {
 
 #[test]
 fn json_events_without_twilight_has_expected_fields() {
-    let rows = parse_json_lines(&output_text(&[
+    let rows = parse_json_lines(&run_stdout(sunce_command().args([
         "--format=json",
         "--timezone=UTC",
         "52.0",
         "13.4",
         "2024-06-21",
         "events",
-    ]));
+    ])));
     assert_eq!(rows.len(), 3);
     for row in rows {
         let mut keys = row

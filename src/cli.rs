@@ -13,66 +13,53 @@ const PREDICATE_MULTIPLE_ERROR: &str = "Predicate options cannot be used multipl
 
 type CliResult<T> = Result<T, CliError>;
 
-struct Arguments<'a> {
-    positional: Vec<String>,
-    options: Vec<(&'a str, Option<&'a str>)>,
-}
-
-impl<'a> Arguments<'a> {
-    fn new(args: &'a [String]) -> Self {
-        let mut positional = Vec::new();
-        let mut options = Vec::new();
-        let mut args = args.iter().skip(1).peekable();
-        while let Some(arg) = args.next() {
-            if matches!(arg.as_str(), "-h" | "-v") {
-                options.push((if arg == "-h" { "help" } else { "verbose" }, None));
-                continue;
-            }
-            let Some(option) = arg.strip_prefix("--") else {
-                positional.push(arg.clone());
-                continue;
-            };
-            let (name, mut value) = option
-                .split_once('=')
-                .map(|(name, value)| (name, Some(value)))
-                .unwrap_or((option, None));
-            // Optional --deltat values require '=' so a latitude is never consumed.
-            if value.is_none()
-                && matches!(
-                    name,
-                    "format"
-                        | "timezone"
-                        | "algorithm"
-                        | "step"
-                        | "at"
-                        | "elevation"
-                        | "temperature"
-                        | "pressure"
-                        | "horizon"
-                        | "sun-above"
-                        | "sun-below"
-                )
-                && args.peek().is_some_and(|next| {
-                    !next.starts_with("--") && !matches!(next.as_str(), "-h" | "-v")
-                })
-            {
-                value = args.next().map(String::as_str);
-            }
-            options.push((name, value));
-        }
-        Self {
-            positional,
-            options,
-        }
-    }
-}
-
 pub fn parse_cli(args: &[String]) -> CliResult<ParsedCommand> {
-    let Arguments {
-        positional,
-        options,
-    } = Arguments::new(args);
-    if positional.first().is_some_and(|arg| arg == "help") {
+    let mut params = Parameters::default();
+    let mut predicate = None;
+    let mut deltat_seen = false;
+    let mut option_usage = ParsedOptionUsage::default();
+    let mut positional = Vec::new();
+    let mut help = false;
+    let mut option_result = Ok(());
+    let mut args = args.iter().skip(1).map(String::as_str).peekable();
+    while let Some(arg) = args.next() {
+        let option = match arg {
+            "-h" => Some("help"),
+            "-v" => Some("verbose"),
+            _ => arg.strip_prefix("--"),
+        };
+        let Some(option) = option else {
+            positional.push(arg);
+            continue;
+        };
+        let (name, value) = option
+            .split_once('=')
+            .map_or((option, None), |(name, value)| (name, Some(value)));
+        if name == "help" {
+            help |= value.is_none();
+            option_result = option_result.and(ensure_flag(name, value));
+            continue;
+        }
+        let required = || {
+            value
+                .or_else(|| {
+                    args.next_if(|arg| !arg.starts_with("--") && !matches!(*arg, "-h" | "-v"))
+                })
+                .ok_or_else(|| format!("Option --{name} requires a value").into())
+        };
+        // Keep scanning after an error so help can still find its topic.
+        option_result = option_result.and(apply_option(
+            name,
+            value,
+            required,
+            &mut params,
+            &mut predicate,
+            &mut deltat_seen,
+            &mut option_usage,
+        ));
+    }
+
+    if positional.first() == Some(&"help") {
         if positional.len() > 2 {
             return Err("Usage: sunce help [position|events]".into());
         }
@@ -82,10 +69,10 @@ pub fn parse_cli(args: &[String]) -> CliResult<ParsedCommand> {
         };
         return Err(CliError::Exit(message));
     }
-    if options.contains(&("help", None)) {
+    if help {
         let message = match positional
             .iter()
-            .find(|arg| matches!(arg.as_str(), "position" | "events"))
+            .find(|&&arg| matches!(arg, "position" | "events"))
         {
             Some(command) => get_command_help(command)?,
             None => get_help_text(),
@@ -93,22 +80,7 @@ pub fn parse_cli(args: &[String]) -> CliResult<ParsedCommand> {
         return Err(CliError::Exit(message));
     }
 
-    let mut params = Parameters::default();
-    let mut predicate = None;
-    let mut deltat_seen = false;
-    let mut option_usage = ParsedOptionUsage::default();
-
-    for (name, value) in options {
-        apply_option(
-            name,
-            value,
-            &mut params,
-            &mut predicate,
-            &mut deltat_seen,
-            &mut option_usage,
-        )?;
-    }
-
+    option_result?;
     let (command, input) = parse_positional_args(&positional)?;
     Ok(ParsedCommand {
         command,
@@ -147,61 +119,35 @@ fn set_predicate(predicate: Predicate, parsed: &mut Option<Predicate>) -> CliRes
     Ok(())
 }
 
-fn parse_predicate_option(name: &str, value: Option<&str>) -> CliResult<Option<Predicate>> {
-    let parsed = match name {
-        "is-daylight" => {
-            ensure_flag(name, value)?;
-            Some(Predicate::IsDaylight)
-        }
-        "is-civil-twilight" => {
-            ensure_flag(name, value)?;
-            Some(Predicate::IsCivilTwilight)
-        }
-        "is-nautical-twilight" => {
-            ensure_flag(name, value)?;
-            Some(Predicate::IsNauticalTwilight)
-        }
-        "is-astronomical-twilight" => {
-            ensure_flag(name, value)?;
-            Some(Predicate::IsAstronomicalTwilight)
-        }
-        "is-astronomical-night" => {
-            ensure_flag(name, value)?;
-            Some(Predicate::IsAstronomicalNight)
-        }
-        "after-sunset" => {
-            ensure_flag(name, value)?;
-            Some(Predicate::AfterSunset)
-        }
-        "sun-above" => Some(Predicate::SunAbove(parse_f64(
-            name,
-            required_value(name, value)?,
-        )?)),
-        "sun-below" => Some(Predicate::SunBelow(parse_f64(
-            name,
-            required_value(name, value)?,
-        )?)),
-        _ => None,
-    };
-    Ok(parsed)
+fn predicate_flag(name: &str) -> Option<Predicate> {
+    Some(match name {
+        "is-daylight" => Predicate::IsDaylight,
+        "is-civil-twilight" => Predicate::IsCivilTwilight,
+        "is-nautical-twilight" => Predicate::IsNauticalTwilight,
+        "is-astronomical-twilight" => Predicate::IsAstronomicalTwilight,
+        "is-astronomical-night" => Predicate::IsAstronomicalNight,
+        "after-sunset" => Predicate::AfterSunset,
+        _ => return None,
+    })
 }
 
-fn apply_option(
+fn apply_option<'a>(
     name: &str,
     value: Option<&str>,
+    required: impl FnOnce() -> CliResult<&'a str>,
     params: &mut Parameters,
     parsed_predicate: &mut Option<Predicate>,
     deltat_seen: &mut bool,
     option_usage: &mut ParsedOptionUsage,
 ) -> CliResult<()> {
-    if let Some(predicate) = parse_predicate_option(name, value)? {
+    if let Some(predicate) = predicate_flag(name) {
+        ensure_flag(name, value)?;
         return set_predicate(predicate, parsed_predicate);
     }
 
     match name {
         "format" => {
-            let v = required_value("format", value)?;
-            params.output.format = v.parse::<OutputFormat>().map_err(CliError::from)?;
+            params.output.format = required()?.parse::<OutputFormat>()?;
             option_usage.format = true;
         }
         "deltat" => {
@@ -209,67 +155,57 @@ fn apply_option(
                 return Err(DELTAT_MULTIPLE_ERROR.into());
             }
             *deltat_seen = true;
-            params.calculation.deltat = match value {
-                Some(v) => Some(parse_f64("deltat", v)?),
-                None => None,
-            };
+            // Optional values require '=' so the next coordinate is never consumed.
+            params.calculation.deltat = value.map(|v| parse_f64(name, v)).transpose()?;
         }
         "timezone" => {
-            let v = required_value("timezone", value)?;
-            params.timezone = Some(data::time_utils::parse_timezone_spec(v)?);
+            params.timezone = Some(data::time_utils::parse_timezone_spec(required()?)?);
         }
         "algorithm" => {
-            let v = required_value("algorithm", value)?;
-            params.calculation.algorithm =
-                v.parse::<CalculationAlgorithm>().map_err(CliError::from)?;
+            params.calculation.algorithm = required()?.parse::<CalculationAlgorithm>()?;
         }
         "step" => {
-            let v = required_value("step", value)?;
-            params.step = Some(v.parse::<Step>().map_err(CliError::from)?);
+            params.step = Some(required()?.parse::<Step>()?);
         }
         "at" => {
-            let v = required_value("at", value)?;
             params.at = Some(
-                v.parse()
+                required()?
+                    .parse()
                     .map_err(|_| CliError::from("Option --at requires HH:MM:SS"))?,
             );
         }
         "elevation" => {
-            let v = required_value("elevation", value)?;
-            params.environment.elevation = parse_f64("elevation", v)?;
+            params.environment.elevation = parse_f64(name, required()?)?;
             option_usage.elevation = true;
         }
         "temperature" => {
-            let v = required_value("temperature", value)?;
-            params.environment.temperature = parse_f64("temperature", v)?;
+            params.environment.temperature = parse_f64(name, required()?)?;
             option_usage.temperature = true;
         }
         "pressure" => {
-            let v = required_value("pressure", value)?;
-            params.environment.pressure = parse_f64("pressure", v)?;
+            params.environment.pressure = parse_f64(name, required()?)?;
             option_usage.pressure = true;
         }
         "horizon" => {
-            let v = required_value("horizon", value)?;
-            params.calculation.horizon = Some(parse_f64("horizon", v)?);
+            params.calculation.horizon = Some(parse_f64(name, required()?)?);
         }
-        "headers" => {
-            ensure_flag("headers", value)?;
-            params.output.headers = true;
+        "sun-above" | "sun-below" => {
+            let angle = parse_f64(name, required()?)?;
+            let predicate = if name == "sun-above" {
+                Predicate::SunAbove(angle)
+            } else {
+                Predicate::SunBelow(angle)
+            };
+            set_predicate(predicate, parsed_predicate)?;
+        }
+        "headers" | "no-headers" => {
+            ensure_flag(name, value)?;
+            params.output.headers = name == "headers";
             option_usage.headers = true;
         }
-        "no-headers" => {
-            ensure_flag("no-headers", value)?;
-            params.output.headers = false;
-            option_usage.headers = true;
-        }
-        "show-inputs" => {
-            ensure_flag("show-inputs", value)?;
-            params.output.show_inputs = Some(true);
-        }
-        "no-show-inputs" => {
-            ensure_flag("no-show-inputs", value)?;
-            params.output.show_inputs = Some(false);
+        "show-inputs" | "no-show-inputs" => {
+            ensure_flag(name, value)?;
+            params.output.show_inputs = Some(name == "show-inputs");
         }
         "perf" => {
             ensure_flag("perf", value)?;
@@ -295,10 +231,6 @@ fn apply_option(
             ensure_flag("twilight", value)?;
             params.calculation.twilight = true;
         }
-        "help" => {
-            ensure_flag("help", value)?;
-            return Err(CliError::Exit(get_help_text()));
-        }
         "version" => {
             ensure_flag("version", value)?;
             return Err(CliError::Exit(get_version_text()));
@@ -307,10 +239,6 @@ fn apply_option(
     }
 
     Ok(())
-}
-
-fn required_value<'a>(flag: &str, value: Option<&'a str>) -> CliResult<&'a str> {
-    value.ok_or_else(|| CliError::from(format!("Option --{} requires a value", flag)))
 }
 
 fn parse_file_arg(arg: &str) -> InputPath {
@@ -368,10 +296,10 @@ fn parse_location_args(lat_str: &str, lon_str: &str) -> CliResult<LocationSource
     }
 }
 
-fn parse_positional_args(positional_args: &[String]) -> CliResult<(Command, ParsedInput)> {
+fn parse_positional_args(positional_args: &[&str]) -> CliResult<(Command, ParsedInput)> {
     let command_index = positional_args
         .iter()
-        .position(|arg| arg == "position" || arg == "events")
+        .position(|&arg| matches!(arg, "position" | "events"))
         .ok_or("No command found\nUsage: sunce [OPTIONS] <lat> <lon> <dateTime> <position|events>\nRun 'sunce --help' for more.")?;
     if command_index == 0 {
         return Err(format!(
@@ -388,7 +316,7 @@ fn parse_positional_args(positional_args: &[String]) -> CliResult<(Command, Pars
         .into());
     }
 
-    let command = match positional_args[command_index].as_str() {
+    let command = match positional_args[command_index] {
         "position" => Command::Position,
         "events" => Command::Events,
         _ => unreachable!("filtered above"),
@@ -399,7 +327,7 @@ fn parse_positional_args(positional_args: &[String]) -> CliResult<(Command, Pars
     ))
 }
 
-fn parse_data_source(args: &[String]) -> CliResult<ParsedInput> {
+fn parse_data_source(args: &[&str]) -> CliResult<ParsedInput> {
     match args {
         [path] if path.starts_with('@') => Ok(ParsedInput::Paired(parse_file_arg(path))),
         [_] => Err("Single argument must be a file (@file or @-)".into()),
@@ -469,6 +397,15 @@ fn get_version_text() -> String {
     )
 }
 
+fn usage(command: &str) -> String {
+    format!(
+        "Usage:
+  sunce [OPTIONS] <latitude> <longitude> <dateTime> {command}
+  sunce [OPTIONS] @data.txt {command}
+  sunce [OPTIONS] @coords.txt <dateTime|@times.txt> {command}"
+    )
+}
+
 fn shared_help() -> String {
     let defaults = Parameters::default();
     let formats = OutputFormat::all().join(", ");
@@ -499,57 +436,34 @@ Use --wait with a predicate and 'now' to wait for a calculated transition.
 }
 
 fn get_help_text() -> String {
+    let usage = usage("<position|events>");
     format!(
         r#"sunce {}
 Calculates topocentric solar coordinates or solar events.
 
-Usage:
-  sunce [OPTIONS] <latitude> <longitude> <dateTime> <position|events>
-  sunce [OPTIONS] @data.txt <position|events>
-  sunce [OPTIONS] @coords.txt @times.txt <position|events>
-  sunce [OPTIONS] @coords.txt <dateTime> <position|events>
+{usage}
 
 Examples:
   sunce 52.0 13.4 2024-01-01 position
-  sunce 52:53:0.1 13:14:0.1 2024 position --format=csv
-  sunce @coords.txt @times.txt position
-  sunce @data.txt position
+  sunce 52.0 13.4 2024-06 events --twilight
   echo "52.0 13.4 2024-01-01T12:00:00" | sunce @- position
 
 Arguments:
-  <latitude>         Latitude: decimal degrees or range.
-                       Range: -90 to +90
-                       52.5            single coordinate
-                       52:53:0.1       range from 52 to 53 in 0.1 steps
-                       52:51:-0.5      descending range (negative step)
-                       Coordinate files are passed as @coords.txt (see Usage).
+  <latitude> <longitude>  Decimal degrees (-90 to 90, -180 to 180), or ranges
+                          like 52:53:0.1 (start:end:step). Use a negative step
+                          for descending ranges.
+  <dateTime>              ISO datetime, Unix seconds, now, or a date period.
+                          Quote datetimes with spaces, e.g. "2024-01-01 12:00".
+                          Periods: YYYY, YYYY-MM, YYYY-MM-DD, or two dates
+                          separated by / (inclusive). Position steps default
+                          to 1h, or 24h for a full year. Events use local dates.
+                          With --step, now streams positions for one explicit
+                          latitude/longitude pair.
 
-  <longitude>        Longitude: decimal degrees or range.
-                       Range: -180 to +180
-                       13.4            single coordinate
-                       13:14:0.1       range from 13 to 14 in 0.1 steps
-                       13:11:-1.0      descending range (negative step)
-                       Coordinate files are passed as @coords.txt (see Usage).
-
-  <dateTime>         Date/time: ISO, partial dates, unix timestamp, or file.
-                       2024-01-01           date only (position: hourly series)
-                       2024-01-01T12:00:00  date and time
-                       "2024-01-01 12:00"   date and time (space separator; quote it)
-                       2024                 entire year (daily by default)
-                       2024-06              entire month (position: hourly, events: daily)
-                       2024-06-01/2024-08-31 inclusive date range
-                       now                  current time (position repeats with --step
-                                              for a single lat/lon only)
-                       1704067200           unix timestamp (seconds)
-                       @times.txt           file with times (or @- for stdin)
-
-  File inputs:
-    - Coordinates files contain lat lon per line.
-    - Time files contain one datetime per line.
-    - Paired data files contain lat lon datetime per line.
-    - Files accept comma- or whitespace-separated fields.
-    - Blank lines and lines starting with # are ignored.
-    - Stdin (@-) can be used for only one input parameter.
+File inputs:
+  @coords.txt: lat lon; @times.txt: datetime; @data.txt: lat lon datetime.
+  One record per line, with comma- or whitespace-separated fields.
+  Blank lines and # comments are ignored. Use @- for stdin in one file slot.
 
 Commands:
   position              Calculate topocentric solar coordinates.
@@ -566,13 +480,10 @@ Run 'sunce help <command>' or 'sunce <command> --help' for command-specific opti
 fn get_command_help(command: &str) -> CliResult<String> {
     let defaults = Parameters::default();
     let shared = shared_help();
+    let usage = usage(command);
     Ok(match command {
         "position" => format!(
-            r#"Usage:
-  sunce [OPTIONS] <latitude> <longitude> <dateTime> position
-  sunce [OPTIONS] @data.txt position
-  sunce [OPTIONS] @coords.txt @times.txt position
-  sunce [OPTIONS] @coords.txt <dateTime> position
+            r#"{usage}
 
 Calculates topocentric solar coordinates.
 
@@ -593,7 +504,6 @@ Position options:
 {shared}
 
 Examples:
-  sunce 52.0 13.4 2024-06-21T12:00:00 position
   sunce 52.0 13.4 2024-06-21 position --step=10m
   sunce 50:55:0.5 10:15:0.5 2024-06-21T12:00:00 position --algorithm=grena3
 "#,
@@ -602,11 +512,7 @@ Examples:
             defaults.environment.temperature
         ),
         "events" => format!(
-            r#"Usage:
-  sunce [OPTIONS] <latitude> <longitude> <dateTime> events
-  sunce [OPTIONS] @data.txt events
-  sunce [OPTIONS] @coords.txt @times.txt events
-  sunce [OPTIONS] @coords.txt <dateTime> events
+            r#"{usage}
 
 Calculates sunrise, transit, sunset and (optionally) twilight times.
 Outputs one row per event: date, day_state, event, time.
@@ -626,7 +532,6 @@ Event options:
 
 Examples:
   sunce 52.0 13.4 2024-06-21 events
-  sunce 52.0 13.4 2024-06 events --twilight
   sunce 52.0 13.4 2024-06-21 events --horizon=-6.0
 "#
         ),

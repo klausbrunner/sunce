@@ -2,7 +2,8 @@
 
 mod common;
 use common::{
-    find_csv_row, load_fixture_rows, parse_csv_output_maps, sunce_command, write_text_file,
+    find_csv_row, load_fixture_rows, parse_csv_output_maps, parse_json_lines, run_stdout,
+    sunce_command, write_text_file,
 };
 use predicates::prelude::*;
 use std::collections::HashMap;
@@ -18,7 +19,7 @@ fn output_text(args: &[&str], stdin: Option<&str>, envs: &[(&str, &str)]) -> Str
     if let Some(stdin) = stdin {
         cmd.write_stdin(stdin);
     }
-    String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap()
+    run_stdout(&mut cmd)
 }
 
 fn csv_records(
@@ -338,24 +339,22 @@ fn position_timestamps_preserve_offsets_and_fractions() {
     let input = "52 13.4 2024-01-01T12:00:00.100+00:00\n\
                  52 13.4 2024-01-01T13:00:00.100+01:00\n\
                  52 13.4 2024-01-01T12:00:00.900+00:00\n";
-    let expected = [
-        "2024-01-01T12:00:00.100+00:00",
-        "2024-01-01T13:00:00.100+01:00",
-        "2024-01-01T12:00:00.900+00:00",
-    ];
-    let command = "position";
-    let rows = csv_records(&["@-", command, "--format=csv"], Some(input), &[]);
+    let expected: Vec<_> = input
+        .lines()
+        .map(|line| line.split_whitespace().last().unwrap())
+        .collect();
+    let rows = csv_records(&["@-", "position", "--format=csv"], Some(input), &[]);
     assert_eq!(
         rows.iter()
             .map(|row| row["dateTime"].as_str())
             .collect::<Vec<_>>(),
         expected
     );
-    let json = output_text(&["@-", command, "--format=json"], Some(input), &[]);
-    let rows: Vec<serde_json::Value> = json
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let rows = parse_json_lines(&output_text(
+        &["@-", "position", "--format=json"],
+        Some(input),
+        &[],
+    ));
     assert_eq!(
         rows.iter()
             .map(|row| row["dateTime"].as_str().unwrap())

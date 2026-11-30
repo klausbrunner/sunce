@@ -118,7 +118,11 @@ fn grids_validate_steps_and_preserve_arithmetic_coordinates() {
         .unwrap()
         .locations()
         .collect::<Vec<_>>();
-    assert_eq!(points.len(), 2, "a range must not invent an extra endpoint");
+    assert_eq!(
+        points.iter().map(|p| p.latitude).collect::<Vec<_>>(),
+        [0.0, 0.6],
+        "a range must not invent an extra endpoint"
+    );
 }
 
 #[test]

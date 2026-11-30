@@ -28,6 +28,16 @@ pub fn sunce_command() -> Command {
     Command::new(sunce_exe_path())
 }
 
+#[cfg(feature = "cli")]
+pub fn run_stdout(cmd: &mut Command) -> String {
+    String::from_utf8(cmd.assert().success().get_output().stdout.clone()).unwrap()
+}
+
+#[cfg(feature = "cli")]
+pub fn csv_headers(args: &[&str]) -> Vec<String> {
+    parse_csv_output(&run_stdout(sunce_command().args(args))).0
+}
+
 /// Parse command stdout as JSON.
 pub fn parse_json_output(stdout: &str) -> Value {
     serde_json::from_str(stdout).expect("invalid JSON output")

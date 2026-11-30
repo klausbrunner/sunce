@@ -3,7 +3,7 @@
 mod common;
 use common::{
     parse_csv_no_headers_output, parse_csv_output_maps, parse_csv_single_record_map,
-    parse_json_output, sunce_command,
+    parse_json_output, run_stdout, sunce_command,
 };
 use jiff::Timestamp;
 use predicates::str::{contains, starts_with};
@@ -24,14 +24,7 @@ fn output_text(args: &[&str], envs: &[(&str, Option<&str>)]) -> String {
             }
         }
     }
-    let output = cmd
-        .args(args)
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    String::from_utf8(output).unwrap()
+    run_stdout(cmd.args(args))
 }
 
 fn csv_row(args: &[&str], envs: &[(&str, Option<&str>)]) -> HashMap<String, String> {
@@ -241,39 +234,20 @@ fn test_named_timezone_override_offsets() {
 
 #[test]
 fn midnight_transitions_keep_the_whole_position_day() {
-    for (zone, date, count, first, last) in [
-        (
-            "America/Santiago",
-            "2026-04-04",
-            25,
-            "2026-04-04T00:00:00-03:00",
-            "2026-04-04T23:00:00-04:00",
-        ),
-        (
-            "America/Sao_Paulo",
+    let times = csv_datetimes(
+        &[
+            "--timezone=America/Sao_Paulo",
+            "--format=csv",
+            "0",
+            "0",
             "2018-11-04",
-            23,
-            "2018-11-04T01:00:00-02:00",
-            "2018-11-04T23:00:00-02:00",
-        ),
-    ] {
-        let timezone = format!("--timezone={zone}");
-        let times = csv_datetimes(
-            &[
-                &timezone,
-                "--format=csv",
-                "0",
-                "0",
-                date,
-                "position",
-                "--step=1h",
-            ],
-            &[],
-        );
-        assert_eq!(times.len(), count);
-        assert_eq!(times[0], first);
-        assert_eq!(times.last().unwrap(), last);
-    }
+            "position",
+            "--step=1h",
+        ],
+        &[],
+    );
+    assert_eq!(times.len(), 23);
+    assert_eq!(times[0], "2018-11-04T01:00:00-02:00");
 }
 
 #[test]

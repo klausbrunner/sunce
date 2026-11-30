@@ -3,7 +3,7 @@
 use predicates::prelude::*;
 
 mod common;
-use common::{parse_csv_no_headers_output, sunce_command};
+use common::{parse_csv_no_headers_output, run_stdout, sunce_command};
 
 fn assert_success(args: &[&str]) {
     sunce_command().args(args).assert().success();
@@ -31,20 +31,16 @@ fn assert_help(args: &[&str], snippets: &[&str]) {
 }
 
 fn step_rows(step: &str) -> Vec<Vec<String>> {
-    let output = sunce_command()
-        .args([
-            "52.0",
-            "13.4",
-            "2024-01-01",
-            "position",
-            step,
-            "--format=csv",
-            "--no-headers",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    parse_csv_no_headers_output(&String::from_utf8(output.stdout).unwrap())
+    let output = run_stdout(sunce_command().args([
+        "52.0",
+        "13.4",
+        "2024-01-01",
+        "position",
+        step,
+        "--format=csv",
+        "--no-headers",
+    ]));
+    parse_csv_no_headers_output(&output)
 }
 
 fn events_predicate_args(datetime: &'static str, predicate: &'static str) -> [&'static str; 5] {
@@ -56,32 +52,18 @@ fn position_predicate_args(datetime: &'static str, predicate: &'static str) -> [
 }
 
 #[test]
-fn test_position_option_placement_variants() {
-    for args in [
-        vec![
-            "--format=csv",
-            "52.0",
-            "13.4",
-            "2024-01-01T12:00:00",
-            "position",
-        ],
-        vec![
-            "52.0",
-            "13.4",
-            "--no-headers",
-            "2024-01-01T12:00:00",
-            "position",
-            "--no-refraction",
-        ],
-        vec![
-            "52.0",
-            "13.4",
-            "2024-01-01T12:00:00",
-            "position",
-            "--algorithm=grena3",
-        ],
+fn options_can_go_before_between_or_after_arguments() {
+    for command in [
+        "--format=csv 52 13.4 2024-01-01T12:00:00 position",
+        "52 13.4 --no-headers 2024-01-01T12:00:00 position --no-refraction",
+        "52 13.4 2024-01-01T12:00:00 position --algorithm=grena3",
+        "--format=csv 52 13.4 --twilight 2024-01-01 events",
+        "52 13.4 2024-01-01 events --horizon=-6.0",
     ] {
-        assert_success(&args);
+        sunce_command()
+            .args(command.split_whitespace())
+            .assert()
+            .success();
     }
 }
 
@@ -107,19 +89,6 @@ fn test_rejects_step_for_file_inputs() {
     ] {
         assert_failure(&args, "Option --step is not valid with file input");
     }
-}
-
-#[test]
-fn test_events_option_placement_variants() {
-    assert_success(&[
-        "--format=csv",
-        "52.0",
-        "13.4",
-        "--twilight",
-        "2024-01-01",
-        "events",
-    ]);
-    assert_success(&["52.0", "13.4", "2024-01-01", "events", "--horizon=-6.0"]);
 }
 
 #[test]
@@ -319,7 +288,12 @@ fn test_contextual_help_and_short_alias() {
         }
     }
     // An option value that happens to name a command isn't the help topic.
-    assert_help(&["--timezone", "position", "--help"], &["Commands:"]);
+    for prefix in ["--version", "--unknown"] {
+        assert_help(
+            &[prefix, "--timezone", "position", "--help"],
+            &["Commands:"],
+        );
+    }
     assert_failure(&["help", "position", "extra"], "Usage: sunce help");
     assert_failure(&["--help=yes"], "does not take a value");
 }

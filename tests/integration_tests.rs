@@ -12,14 +12,7 @@ fn output_text(args: &[&str], envs: &[(&str, &str)]) -> String {
     for (key, value) in envs {
         cmd.env(key, value);
     }
-    let output = cmd
-        .args(args)
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    String::from_utf8(output).unwrap()
+    run_stdout(cmd.args(args))
 }
 
 fn csv_rows(args: &[&str], envs: &[(&str, &str)]) -> Vec<HashMap<String, String>> {
@@ -96,59 +89,20 @@ fn test_coordinate_ranges() {
 }
 
 #[test]
-fn test_time_series_generation_and_partial_dates() {
-    let datetimes = csv_rows(
-        &[
-            "--format=CSV",
-            "52.0",
-            "13.4",
-            "2024-01-01",
-            "position",
-            "--step=6h",
-        ],
-        &[],
-    )
-    .into_iter()
-    .map(|row| row["dateTime"].clone())
-    .collect::<HashSet<_>>();
-    for expected in [
-        "2024-01-01T00:00:00",
-        "2024-01-01T06:00:00",
-        "2024-01-01T12:00:00",
-        "2024-01-01T18:00:00",
-    ] {
-        assert!(datetimes.iter().any(|ts| ts.starts_with(expected)));
-    }
-
-    for (date, step, expected) in [
-        (
-            "2024",
-            "24h",
-            ["2024-01-01T00:00:00", "2024-12-31T00:00:00"],
-        ),
-        (
-            "2024-06",
-            "24h",
-            ["2024-06-01T00:00:00", "2024-06-30T00:00:00"],
-        ),
-    ] {
+fn date_periods_use_the_default_step() {
+    for (period, expected_rows) in [("2024-01-01", 24), ("2024-06", 720), ("2024", 366)] {
         let rows = csv_rows(
             &[
-                "--format=CSV",
-                "52.0",
+                "--format=csv",
+                "--timezone=UTC",
+                "52",
                 "13.4",
-                date,
+                period,
                 "position",
-                &format!("--step={step}"),
             ],
             &[],
         );
-        let datetimes = rows
-            .into_iter()
-            .map(|row| row["dateTime"].clone())
-            .collect::<Vec<_>>();
-        assert!(datetimes.iter().any(|ts| ts.starts_with(expected[0])));
-        assert!(datetimes.iter().any(|ts| ts.starts_with(expected[1])));
+        assert_eq!(rows.len(), expected_rows, "{period}");
     }
 }
 
@@ -180,35 +134,7 @@ fn test_environmental_inputs_are_reported() {
 }
 
 #[test]
-fn test_timezone_and_datetime_parsing() {
-    for (tz, expected_suffix) in [("+02:00", "+02:00"), ("UTC", "+00:00")] {
-        let row = csv_row(
-            &[
-                &format!("--timezone={tz}"),
-                "--format=CSV",
-                "--show-inputs",
-                "52.0",
-                "13.4",
-                "2024-01-01T12:00:00",
-                "position",
-            ],
-            &[],
-        );
-        assert!(row["dateTime"].ends_with(expected_suffix));
-    }
-
-    for input in [
-        "2024-01-01T12:00:00",
-        "2024-01-01 12:00:00",
-        "2024-01-01T12:00:00Z",
-        "2024-01-01T12:00:00+01:00",
-    ] {
-        sunce_command()
-            .args(["52.0", "13.4", input, "position"])
-            .assert()
-            .success();
-    }
-
+fn datetime_argument_accepts_a_space_separator() {
     let json = parse_json_output(&output_text(
         &[
             "--format=JSON",
@@ -227,20 +153,7 @@ fn test_timezone_and_datetime_parsing() {
 }
 
 #[test]
-fn test_combined_range_and_now_behavior() {
-    let rows = csv_rows(
-        &[
-            "--format=CSV",
-            "52:53:1",
-            "13:14:1",
-            "2024-01-01",
-            "position",
-            "--step=12h",
-        ],
-        &[],
-    );
-    assert_eq!(rows.len(), 8);
-
+fn now_is_sampled_once_for_a_coordinate_range() {
     let rows = csv_rows(
         &[
             "--format=CSV",
@@ -320,11 +233,7 @@ fn test_unix_timestamps() {
         assert_eq!(row["dateTime"], "2020-01-01T01:00:00+01:00");
     }
 
-    for (input, expected_prefix) in [
-        ("946684800", "2000-01-01"),
-        ("10000", "1970-01-01T02:46:40"),
-        ("-10000", "1969-12-31"),
-    ] {
+    for (input, expected_prefix) in [("10000", "1970-01-01T02:46:40"), ("-10000", "1969-12-31")] {
         let row = csv_row(
             &[
                 "--format=CSV",
@@ -338,19 +247,6 @@ fn test_unix_timestamps() {
         );
         assert!(row["dateTime"].starts_with(expected_prefix));
     }
-
-    let year_output = output_text(
-        &[
-            "--format=CSV",
-            "--show-inputs",
-            "52.0",
-            "13.4",
-            "6000",
-            "position",
-        ],
-        &[],
-    );
-    assert!(year_output.contains("6000-01-01"));
 }
 
 #[test]

@@ -1,18 +1,10 @@
 #![cfg(feature = "cli")]
 
 mod common;
-use common::{fields, parse_csv_output, parse_json_output, sunce_command, write_text_file};
-
-fn csv_headers(args: &[&str]) -> Vec<String> {
-    let output = sunce_command().args(args).output().unwrap();
-    assert!(output.status.success());
-    parse_csv_output(&String::from_utf8(output.stdout).unwrap()).0
-}
+use common::{csv_headers, fields, parse_json_output, run_stdout, sunce_command, write_text_file};
 
 fn json_output(args: &[&str]) -> serde_json::Value {
-    let output = sunce_command().args(args).output().unwrap();
-    assert!(output.status.success());
-    parse_json_output(&String::from_utf8(output.stdout).unwrap())
+    parse_json_output(&run_stdout(sunce_command().args(args)))
 }
 
 fn position_show_inputs_headers() -> Vec<String> {

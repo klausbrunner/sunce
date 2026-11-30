@@ -364,22 +364,6 @@ mod tests {
 
     #[cfg(feature = "cli")]
     #[test]
-    fn range_does_not_overshoot_endpoint() {
-        let source = LocationSource::Range {
-            lat: (0.0, 1.0, 0.6),
-            lon: (0.0, 0.0, 0.0),
-        };
-
-        let collected = expand_location_source(source)
-            .expect("expand range")
-            .collect::<Result<Vec<_>, _>>()
-            .expect("collect coordinates");
-
-        assert_eq!(collected, vec![(0.0, 0.0), (0.6, 0.0)]);
-    }
-
-    #[cfg(feature = "cli")]
-    #[test]
     fn events_ranges_stay_at_local_midnight_across_dst() {
         let times = expand_time_source(
             TimeSource::Range("2026-03".to_string()),
