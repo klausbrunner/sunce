@@ -67,6 +67,14 @@ sunce --format=parquet 50:55:0.1 10:15:0.1 2024 position --step=3h > solar_data.
 - `2026-03-28/2026-03-30` selects an inclusive range of local dates, for positions or daily events.
 - `--timezone` overrides timezone interpretation for parsing and output. Local dates and times otherwise use `TZ` or the system time zone.
 
+Across Berlin's spring clock change, this command keeps each sample at local
+midnight. Replace `--at=00:00:00` with `--step=24h` to keep samples 24 hours
+apart and see the March 30 sample shift to 01:00 local time.
+
+```bash
+sunce --timezone=Europe/Berlin 52.522 13.413 2026-03-28/2026-03-30 position --at=00:00:00
+```
+
 ## File input and streaming
 
 `sunce` accepts file input for coordinates and times and supports stdin streaming via the `@-` syntax. This is useful when composing pipelines or when input is generated programmatically.
@@ -100,7 +108,7 @@ Files may include blank lines and comments (lines starting with `#`). Both space
 - `json` – JSON Lines (one JSON object per line), good for `jq` and similar tools.
 - `parquet` – compressed Apache Parquet for finite inputs (not `now --step`).
 
-Field names and values are consistent across formats. Position output contains one row per location and timestamp, retaining fractional seconds when present. Event times are shown to whole seconds.
+Field names and values are consistent across formats. Position output contains one row per location and timestamp. Both positions and events retain fractional seconds when present. The event search uses 100 ms resolution.
 
 Event output contains one row per event, ordered by time within each location and local date. Its minimal columns are:
 
@@ -124,7 +132,7 @@ Events use sea-level solar-centre positions. Sunrise and sunset include the conv
 - `--[no-]headers` – include/omit headers for text and CSV output.
 - `--[no-]show-inputs` – include input parameters in the output.
 - `-v`, `--verbose` – print status messages to stderr without changing result output.
-- `--step=<duration>` – time step for `position` time series sampling (integer seconds or a suffix like `10m`, `1h`, `1d`).
+- `--step=<duration>` – elapsed time between `position` samples (integer seconds or a suffix like `10m`, `1h`, `1d`). Here, `1d` equals `24h`.
 - `--at=HH:MM:SS` – sample positions once per local date at this clock time. Use with a day, month, year or date range; cannot be combined with `--step`. Missing times advance past the gap, repeated times use the earlier occurrence, and entirely skipped dates produce no sample.
 
 Run `sunce --help` for a brief usage summary.

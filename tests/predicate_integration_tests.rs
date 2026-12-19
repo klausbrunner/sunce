@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::sunce_command;
+use common::{parse_json_lines, run_stdout, sunce_command};
 
 fn assert_run(args: &[&str], code: i32, stderr: Option<&str>) {
     let output = sunce_command().args(args).output().unwrap();
@@ -88,50 +88,46 @@ fn test_twilight_state_predicates_for_known_states() {
 }
 
 #[test]
-fn predicates_change_across_calculated_events() {
-    use jiff::{SignedDuration, civil::date, tz::TimeZone};
-    use solar_positioning::{Horizon, Location, SolarEvents};
-    for (horizon, above, below) in [
-        (Horizon::SunriseSunset, "--is-daylight", "--after-sunset"),
+fn predicates_change_across_reported_events() {
+    use jiff::{SignedDuration, Timestamp};
+
+    let site = ["--timezone=Europe/Berlin", "52.52", "13.41"];
+    let stdout = run_stdout(sunce_command().args(site).args([
+        "2026-03-28",
+        "events",
+        "--twilight",
+        "--format=json",
+    ]));
+    let rows = parse_json_lines(&stdout);
+    for (rise, set, above, below) in [
+        ("sunrise", "sunset", "--is-daylight", "--after-sunset"),
         (
-            Horizon::CivilTwilight,
+            "civil_dawn",
+            "civil_dusk",
             "--is-civil-twilight",
             "--is-nautical-twilight",
         ),
         (
-            Horizon::NauticalTwilight,
+            "nautical_dawn",
+            "nautical_dusk",
             "--is-nautical-twilight",
             "--is-astronomical-twilight",
         ),
         (
-            Horizon::AstronomicalTwilight,
+            "astronomical_dawn",
+            "astronomical_dusk",
             "--is-astronomical-twilight",
             "--is-astronomical-night",
         ),
     ] {
-        let day = SolarEvents::new()
-            .for_date(
-                date(2024, 3, 21),
-                &TimeZone::UTC,
-                Location {
-                    latitude: 52.0,
-                    longitude: 13.4,
-                },
-                0.0,
-                horizon,
-            )
-            .unwrap();
-        for (time, before, after) in [
-            (day.rises[0].timestamp(), below, above),
-            (day.sets[0].timestamp(), above, below),
-        ] {
-            for (time, predicate) in [
-                (time - SignedDuration::from_secs(1), before),
-                (time + SignedDuration::from_secs(1), after),
-            ] {
-                let time = time.to_string();
+        for (event, before, after) in [(rise, below, above), (set, above, below)] {
+            let row = rows.iter().find(|row| row["event"] == event).unwrap();
+            let reported = row["time"].as_str().unwrap();
+            let time = reported.parse::<Timestamp>().unwrap();
+            let preceding = (time - SignedDuration::from_secs(1)).to_string();
+            for (input, predicate) in [(preceding.as_str(), before), (reported, after)] {
                 assert_run(
-                    &["--timezone=UTC", "52", "13.4", &time, "events", predicate],
+                    &[site[0], site[1], site[2], input, "events", predicate],
                     0,
                     None,
                 );

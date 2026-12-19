@@ -68,25 +68,14 @@ const FIXED_DECIMAL_CACHE_CAPACITY: usize = 256;
 
 type FixedDecimalCache = AHashMap<(u64, u32), String>;
 
-#[derive(Clone, Copy)]
-pub(crate) enum TimePrecision {
-    Seconds,
-    Fractional,
-}
-
-pub(crate) fn format_timestamp(
-    time: Timestamp,
-    offset: Offset,
-    precision: TimePrecision,
-) -> String {
+pub(crate) fn format_timestamp(time: Timestamp, offset: Offset) -> String {
     // Keep the CLI's existing millisecond, microsecond and nanosecond formatting.
     let nanos = time.subsec_nanosecond();
-    let digits = match precision {
-        TimePrecision::Seconds => 0,
-        TimePrecision::Fractional if nanos == 0 => 0,
-        TimePrecision::Fractional if nanos % 1_000_000 == 0 => 3,
-        TimePrecision::Fractional if nanos % 1_000 == 0 => 6,
-        TimePrecision::Fractional => 9,
+    let digits = match nanos {
+        0 => 0,
+        n if n % 1_000_000 == 0 => 3,
+        n if n % 1_000 == 0 => 6,
+        _ => 9,
     };
     DateTimePrinter::new()
         .precision(Some(digits))
@@ -94,14 +83,12 @@ pub(crate) fn format_timestamp(
 }
 
 pub(crate) struct DateTimeCache {
-    precision: TimePrecision,
     values: AHashMap<(Timestamp, Offset), String>,
 }
 
 impl DateTimeCache {
-    pub(crate) fn new(precision: TimePrecision) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            precision,
             values: AHashMap::with_capacity(DATETIME_CACHE_CAPACITY),
         }
     }
@@ -114,7 +101,7 @@ impl DateTimeCache {
         }
         self.values
             .entry(key)
-            .or_insert_with(|| format_timestamp(key.0, key.1, self.precision))
+            .or_insert_with(|| format_timestamp(key.0, key.1))
     }
 }
 
@@ -244,7 +231,6 @@ fn write_json_f64<W: std::io::Write + ?Sized>(writer: &mut W, value: f64) -> Res
 
 impl OutputRow for PositionRecord {
     type Layout = PositionLayout;
-    const TIME_PRECISION: TimePrecision = TimePrecision::Fractional;
 
     fn headers(layout: Self::Layout) -> Vec<&'static str> {
         layout.csv_headers()
@@ -401,7 +387,6 @@ fn write_position_json_string<W: std::io::Write + ?Sized>(
 
 impl OutputRow for EventRecord {
     type Layout = EventLayout;
-    const TIME_PRECISION: TimePrecision = TimePrecision::Seconds;
 
     fn headers(layout: Self::Layout) -> Vec<&'static str> {
         layout.csv_headers()
@@ -570,7 +555,6 @@ impl EventLayout {
 
 trait OutputRow: Sized {
     type Layout: Copy;
-    const TIME_PRECISION: TimePrecision;
 
     fn headers(layout: Self::Layout) -> Vec<&'static str>;
     fn csv_values(
@@ -740,7 +724,7 @@ fn write_buffered<W: std::io::Write, R: OutputRow>(
         write_csv_line(&mut writer, &headers)?;
     }
     let mut count = 0;
-    let mut datetime_cache = DateTimeCache::new(R::TIME_PRECISION);
+    let mut datetime_cache = DateTimeCache::new();
     let mut fixed_decimal_cache = FixedDecimalCache::with_capacity(FIXED_DECIMAL_CACHE_CAPACITY);
     let mut row_values = Vec::new();
     let mut widths = Vec::new();
@@ -866,7 +850,7 @@ mod tests {
     #[test]
     fn formatting_caches_stay_bounded() {
         let start = utc(0).timestamp();
-        let mut datetime_cache = DateTimeCache::new(TimePrecision::Fractional);
+        let mut datetime_cache = DateTimeCache::new();
         for seconds in 0..=DATETIME_CACHE_CAPACITY {
             datetime_cache.format(
                 &(start + SignedDuration::from_secs(seconds as i64))
@@ -907,7 +891,7 @@ mod tests {
         };
 
         let mut values = Vec::new();
-        let mut datetime_cache = DateTimeCache::new(TimePrecision::Fractional);
+        let mut datetime_cache = DateTimeCache::new();
         let mut decimal_cache = FixedDecimalCache::new();
         row.csv_values(layout, &mut datetime_cache, &mut decimal_cache, &mut values);
 
@@ -942,7 +926,7 @@ mod tests {
         };
 
         let mut values = Vec::new();
-        let mut datetime_cache = DateTimeCache::new(TimePrecision::Seconds);
+        let mut datetime_cache = DateTimeCache::new();
         let mut decimal_cache = FixedDecimalCache::new();
         row.csv_values(
             EventLayout { show_inputs: true },

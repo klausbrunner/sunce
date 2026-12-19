@@ -191,11 +191,7 @@ pub fn wait_until_true(job: &PredicateJob) -> Result<(), String> {
             }
         };
         if job.params.verbose {
-            let transition = crate::output::format_timestamp(
-                target,
-                zone.to_offset(target),
-                crate::output::TimePrecision::Seconds,
-            );
+            let transition = crate::output::format_timestamp(target, zone.to_offset(target));
             let seconds = target.duration_since(now.timestamp()).as_secs().max(0);
             eprintln!(
                 "Waiting for {}; estimated transition at {} (in {}h {}m {}s).",

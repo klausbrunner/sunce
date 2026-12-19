@@ -493,7 +493,7 @@ Position options:
   --no-refraction           Disable refraction correction.
   --pressure=<hPa>          Air pressure in hPa (refraction). Default: {}
   --temperature=<celsius>   Air temperature in C (refraction). Default: {}
-  --step=<interval>         Time step for series or live output with 'now'.
+  --step=<interval>         Elapsed time between samples (1d equals 24h).
                             Examples: 30s, 15m, 2h, 1d. Parquet needs finite input.
   --at=<HH:MM:SS>           One sample per local date at this clock time.
                             Gaps advance; overlaps use the earlier occurrence.
